@@ -28,6 +28,8 @@ Models_backup_v006_842/
 # app runtime artifacts
 static/uploads/
 static/explain/
+# local analysis history kept by streamlit_app (per-machine, not for git)
+history/
 
 # OS
 .DS_Store

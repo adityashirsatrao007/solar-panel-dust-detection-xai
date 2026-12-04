@@ -4,7 +4,8 @@ Solar Panel Dust Detection — Streamlit App
 EfficientNet-B2 + SVM classification + Grad-CAM heatmap + Grounding DINO bounding boxes.
 """
 
-import os, warnings
+import io, json, os, re, shutil, warnings
+from datetime import datetime
 warnings.filterwarnings("ignore")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
@@ -199,6 +200,86 @@ def analyze(image: Image.Image):
     return label, conf, dustiness, probs, grad_overlay, grad_heatmap, boxed_img, n_spots
 
 
+# ── Local history (survives app restarts) ──────────────────────────────────
+HISTORY_DIR = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "history")
+)
+HISTORY_LIMIT = 24  # keep the most recent N analyses, prune the rest
+
+
+def history_entries():
+    """Newest-first list of saved analyses. Corrupt entries are skipped."""
+    if not os.path.isdir(HISTORY_DIR):
+        return []
+    entries = []
+    for name in os.listdir(HISTORY_DIR):
+        d = os.path.join(HISTORY_DIR, name)
+        meta_path = os.path.join(d, "meta.json")
+        if not os.path.isfile(meta_path):
+            continue
+        try:
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        meta["_dir"] = d
+        entries.append(meta)
+    entries.sort(key=lambda m: m.get("saved_at", ""), reverse=True)
+    return entries
+
+
+def save_history(image, analysis, source_name):
+    """Write the image + every rendered artefact to history/, then prune."""
+    label, conf, dustiness, probs, grad_overlay, grad_heatmap, boxed_img, n_spots = analysis
+    os.makedirs(HISTORY_DIR, exist_ok=True)
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.splitext(source_name or "image")[0])[:40] or "image"
+    entry_dir = os.path.join(HISTORY_DIR, f"{stamp}_{slug}")
+    # Same second twice (e.g. re-upload after a prune) — keep both, don't clobber.
+    suffix = 1
+    while os.path.exists(entry_dir):
+        suffix += 1
+        entry_dir = os.path.join(HISTORY_DIR, f"{stamp}_{slug}_{suffix}")
+    os.makedirs(entry_dir, exist_ok=True)
+
+    rgb = image.convert("RGB")
+    # Cap stored resolution and use JPEG for photo-like artefacts: a full-size
+    # PNG of the boxed image is ~10 MB, which adds up across 24 entries.
+    rgb.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    rgb.save(os.path.join(entry_dir, "original.jpg"), quality=88, optimize=True)
+    grad_overlay.save(os.path.join(entry_dir, "gradcam.jpg"), quality=88, optimize=True)
+    grad_heatmap.save(os.path.join(entry_dir, "heatmap.png"), optimize=True)
+    boxed_img.save(os.path.join(entry_dir, "boxes.jpg"), quality=88, optimize=True)
+
+    meta = {
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "source_name": source_name or "image",
+        "label": label,
+        "confidence": round(float(conf), 4),
+        "dustiness": round(float(dustiness), 2),
+        "probabilities": {lbl: round(float(p), 4) for lbl, p in zip(["clean", "dirty"], probs)},
+        "n_spots": int(n_spots),
+    }
+    with open(os.path.join(entry_dir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+
+    for old in history_entries()[HISTORY_LIMIT:]:
+        shutil.rmtree(old["_dir"], ignore_errors=True)
+
+    return entry_dir
+
+
+@st.cache_data(show_spinner="Running analysis...", max_entries=8)
+def analyze_and_store(file_bytes: bytes, filename: str):
+    """Analyse once per distinct upload and persist it. Cached so Streamlit
+    reruns (every widget interaction) don't duplicate history entries."""
+    image = Image.open(io.BytesIO(file_bytes))
+    analysis = analyze(image)
+    save_history(image, analysis, filename)
+    return analysis
+
+
 # ── UI ──────────────────────────────────────────────────────────────────────
 st.title("☀️ Solar Panel Dust Detection")
 st.caption("EfficientNet-B2 + SVM · Grad-CAM · Grounding DINO Bounding Boxes · "
@@ -235,10 +316,8 @@ with st.sidebar:
 uploaded = st.file_uploader("Upload a solar panel image", type=["jpg", "jpeg", "png"])
 
 if uploaded:
-    img = Image.open(uploaded)
-
-    with st.spinner("Running analysis..."):
-        label, conf, dustiness, probs, grad_overlay, grad_heatmap, boxed_img, n_spots = analyze(img)
+    label, conf, dustiness, probs, grad_overlay, grad_heatmap, boxed_img, n_spots = \
+        analyze_and_store(uploaded.getvalue(), uploaded.name)
 
     col_a, col_b = st.columns([1, 1])
     with col_a:
@@ -287,3 +366,60 @@ else:
     | **Bounding Boxes** | Where is the dust? | Grounding DINO (zero-shot) |
     """)
     st.markdown("**External validation:** 98.24% / 99.74% on two independent datasets.")
+
+# ── Saved history ──────────────────────────────────────────────────────────
+st.divider()
+entries = history_entries()
+
+with st.expander(f"🕘 Previous analyses — {len(entries)} saved locally", expanded=not uploaded):
+    if not entries:
+        st.caption(
+            "Nothing saved yet. Every image you analyse is stored in `history/` "
+            "so you can revisit it after restarting the app."
+        )
+    else:
+        st.caption(
+            f"Stored in `history/` · keeping the {HISTORY_LIMIT} most recent. "
+            "Thumbnails are the images you uploaded."
+        )
+        cols = st.columns(4)
+        for i, m in enumerate(entries):
+            with cols[i % 4]:
+                thumb = os.path.join(m["_dir"], "original.jpg")
+                if os.path.isfile(thumb):
+                    st.image(thumb, use_container_width=True)
+                icon = "🔴" if m["dustiness"] > 50 else "🟡" if m["dustiness"] > 20 else "🟢"
+                st.caption(f"{icon} **{m['label'].upper()}** · {m['dustiness']:.1f}%")
+                st.caption(f"{m['saved_at'][:16].replace('T', ' ')} · {m['n_spots']} box(es)")
+
+        st.divider()
+        st.markdown("**Open a past analysis**")
+        choice = st.selectbox(
+            "Saved analyses",
+            options=list(range(len(entries))),
+            format_func=lambda i: (
+                f"{entries[i]['saved_at'][:16].replace('T', ' ')} — "
+                f"{entries[i]['label'].upper()} {entries[i]['dustiness']:.1f}% "
+                f"({entries[i]['source_name']})"
+            ),
+            label_visibility="collapsed",
+        )
+        m = entries[choice]
+        icon = "🔴" if m["dustiness"] > 50 else "🟡" if m["dustiness"] > 20 else "🟢"
+        st.markdown(f"### {icon} {m['label'].upper()} — {m['dustiness']:.1f}% dustiness")
+        st.caption(
+            f"{m['source_name']} · saved {m['saved_at'][:16].replace('T', ' ')} · "
+            f"confidence {m['confidence'] * 100:.1f}% · {m['n_spots']} box(es)"
+        )
+
+        pairs = [("original.jpg", "Uploaded image"),
+                 ("boxes.jpg", "Grounding DINO boxes"),
+                 ("gradcam.jpg", "Grad-CAM overlay"),
+                 ("heatmap.png", "Raw heatmap")]
+        for row in range(0, len(pairs), 2):
+            c1, c2 = st.columns(2)
+            for col, (fname, cap) in zip((c1, c2), pairs[row:row + 2]):
+                path = os.path.join(m["_dir"], fname)
+                if os.path.isfile(path):
+                    with col:
+                        st.image(path, caption=cap, use_container_width=True)
