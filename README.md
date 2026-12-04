@@ -24,7 +24,7 @@
 | Resource | Link |
 |----------|------|
 | **Live App (Streamlit)** | [cuhm9yammazovzcpxuaj3t.streamlit.app](https://cuhm9yammazovzcpxuaj3t.streamlit.app) |
-| **GitHub Repo** | [adityashirsatrao007/solar-panel-dust-detection-vgg-svm](https://github.com/adityashirsatrao007/solar-panel-dust-detection-vgg-svm) |
+| **GitHub Repo** | [adityashirsatrao007/solar-panel-dust-detection-xai](https://github.com/adityashirsatrao007/solar-panel-dust-detection-xai) |
 | **HF Model (SVM + scaler + meta)** | [adityashirsatrao007/solar-panel-dust-xai](https://huggingface.co/adityashirsatrao007/solar-panel-dust-xai) |
 | **HF Dataset (merged 3,787 imgs)** | [adityashirsatrao007/solar-dust-data-combined](https://huggingface.co/datasets/adityashirsatrao007/solar-dust-data-combined) |
 | **HF Dataset (3 raw sources)** | [adityashirsatrao007/solar-dust-datasets-raw](https://huggingface.co/datasets/adityashirsatrao007/solar-dust-datasets-raw) |
@@ -88,8 +88,8 @@ is reproducible via the `--backbone` flag (see §6).
 ## 4. Installation
 
 ```bash
-git clone https://github.com/adityashirsatrao007/solar-panel-dust-detection-vgg-svm.git
-cd solar-panel-dust-detection-vgg-svm
+git clone https://github.com/adityashirsatrao007/solar-panel-dust-detection-xai.git
+cd solar-panel-dust-detection-xai
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt

@@ -51,12 +51,21 @@ def load_efficientnet():
     return full_model, preprocess_input
 
 
+DINO_LOCAL = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models", "grounding-dino-tiny")
+)
+
+
 @st.cache_resource(show_spinner="Loading Grounding DINO (dust detector)...")
 def load_grounding_dino():
     import torch
     from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection
-    proc = AutoProcessor.from_pretrained("IDEA-Research/grounding-dino-tiny")
-    mdl = AutoModelForZeroShotObjectDetection.from_pretrained("IDEA-Research/grounding-dino-tiny")
+    # Prefer a local copy (avoids re-downloading ~690 MB on every fresh cache).
+    local_ok = os.path.exists(os.path.join(DINO_LOCAL, "model.safetensors"))
+    src = DINO_LOCAL if local_ok else "IDEA-Research/grounding-dino-tiny"
+    print(f"[dino] loading from {src}", flush=True)
+    proc = AutoProcessor.from_pretrained(src)
+    mdl = AutoModelForZeroShotObjectDetection.from_pretrained(src)
     return proc, mdl
 
 
@@ -193,7 +202,7 @@ def analyze(image: Image.Image):
 # ── UI ──────────────────────────────────────────────────────────────────────
 st.title("☀️ Solar Panel Dust Detection")
 st.caption("EfficientNet-B2 + SVM · Grad-CAM · Grounding DINO Bounding Boxes · "
-           "[GitHub](https://github.com/adityashirsatrao007/solar-panel-dust-detection-vgg-svm)")
+           "[GitHub](https://github.com/adityashirsatrao007/solar-panel-dust-detection-xai)")
 
 with st.sidebar:
     st.header("About")

@@ -8,11 +8,14 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.venv-streamlit/
 
 # training caches (deployed .pkl models are tracked)
 *.npz
 Models/*.h5
 Models/compare/
+# 657 MB Grounding DINO snapshot downloaded by streamlit_app (re-fetchable)
+Models/grounding-dino-tiny/
 
 # datasets (regenerable)
 data/
